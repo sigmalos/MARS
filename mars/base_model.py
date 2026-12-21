@@ -124,7 +124,7 @@ class DayBatches:
 
 class SequenceModel():
     def __init__(self, n_epochs, lr, GPU=None, seed=None, train_stop_loss_thred=None, save_path='model/', save_prefix='',
-                 drop_extreme_label=True, select_metric='IC', turnover_lambda=0.0):
+                 drop_extreme_label=True, select_metric='IC', turnover_lambda=0.0, full_xs=False):
         self.n_epochs = n_epochs
         self.lr = lr
         self.device = torch.device(f"cuda:{GPU}" if torch.cuda.is_available() else "cpu")
@@ -136,6 +136,9 @@ class SequenceModel():
         # training-time turnover penalty: lambda * mean((z(pred_t) - z(pred_{t-1}))^2) over stocks present on both days,
         # pred_{t-1} from an eval-mode forward without gradient (target), z = cross-sectional z-score
         self.turnover_lambda = turnover_lambda
+        # Round 6: training on the full cross-section. When True the network (S-Attention and graph) sees all stocks
+        # of the day; extreme labels are dropped only from the loss. False = official behaviour (crop first).
+        self.full_xs = full_xs
 
         if self.seed is not None:
             np.random.seed(self.seed)
@@ -200,10 +203,24 @@ class SequenceModel():
         return ((p - q) ** 2).mean()
 
     def train_epoch(self, dataset, date_range=None):
+        return self.train_epoch_multi([(dataset, date_range)])
+
+    def train_epoch_multi(self, segments, *, monitor_graph_mse=False):
+        """One epoch over the trading days of several (dataset, date_range) segments, visited in one random order
+        (np.random.shuffle of all days: for a single segment the same RNG use as the official sampler). Round 7:
+        segments of different datasets (official train / valid / test, 2023+ rebuild) form one training timeline;
+        their days must not overlap. Samples with a NaN label (test / out-of-sample files) are removed first
+        (no-op on the official training file, which has none). With monitor_graph_mse, return the
+        decoupled MASTER and graph heads' MSE as a pair so each can select its own stopping epoch."""
         self.model.train()
-        losses, to_losses = [], []
-        db = self.batches(dataset, date_range)
-        for k in db.order(shuffle=True):
+        losses, graph_losses, to_losses = [], [], []
+        dbs = [self.batches(ds, rng) for ds, rng in segments]
+        pairs = [(i, k) for i, db in enumerate(dbs) for k in range(len(db))]
+        order = np.arange(len(pairs))
+        np.random.shuffle(order)
+        for j in order:
+            i, k = pairs[j]
+            db = dbs[i]
             data, info = db.get(k)
             '''
             data.shape: (N, T, F)
@@ -217,13 +234,30 @@ class SequenceModel():
             keep = None
             # Additional process on labels (opensource data): drop extreme labels and CSZScoreNorm.
             if self.drop_extreme_label:
-                keep, label = drop_extreme(label)
-                feature = feature[keep, :, :]
+                valid = ~torch.isnan(label)
+                if bool(valid.all()):
+                    keep, label = drop_extreme(label)
+                else:
+                    if int(valid.sum()) < 40:
+                        continue
+                    pos = valid.nonzero().squeeze(1)
+                    k2, label = drop_extreme(label[valid])
+                    keep = torch.zeros_like(valid)
+                    keep[pos[k2]] = True
+                if not self.full_xs:
+                    feature = feature[keep, :, :]
                 label = zscore(label)
 
-            out = self._forward(feature.float(), info, keep)
+            if self.full_xs:
+                out = self._forward(feature.float(), info, None)
+                if keep is not None:
+                    out = {**out, 'pred': out['pred'][keep]}
+            else:
+                out = self._forward(feature.float(), info, keep)
             loss, monitor = self._train_loss(out, label)
             losses.append(monitor.item())
+            if monitor_graph_mse:
+                graph_losses.append(self.loss_fn(out['pred'].detach(), label).item())
             if self.turnover_lambda > 0 and k > 0:
                 to = self._turnover_penalty(db, k, info, keep, out['pred'])
                 if to is not None:
@@ -236,7 +270,10 @@ class SequenceModel():
             self.train_optimizer.step()
 
         self.last_turnover_loss = float(np.mean(to_losses)) if to_losses else float('nan')
-        return float(np.mean(losses))
+        mse = float(np.mean(losses))
+        if monitor_graph_mse:
+            return mse, float(np.mean(graph_losses))
+        return mse
 
     def evaluate(self, dataset, return_repr=False, date_range=None):
         """Predict every sample of `dataset` (all stocks, NaN labels only ignored in the metrics).

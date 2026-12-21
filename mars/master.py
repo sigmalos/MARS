@@ -1,3 +1,5 @@
+from contextlib import nullcontext
+
 import torch
 from torch import nn
 from torch.nn.modules.linear import Linear
@@ -7,6 +9,7 @@ import math
 import numpy as np
 
 from .base_model import SequenceModel
+from .preexperiment import DynamicMarketGate, MultiScaleTemporalConv, VolatilityEncoder
 
 
 class PositionalEncoding(nn.Module):
@@ -53,7 +56,7 @@ class SAttention(nn.Module):
             Dropout(p=dropout)
         )
 
-    def forward(self, x):
+    def forward(self, x, temperature=None):
         x = self.norm1(x)
         q = self.qtrans(x).transpose(0,1)
         k = self.ktrans(x).transpose(0,1)
@@ -71,7 +74,10 @@ class SAttention(nn.Module):
                 kh = k[:, :, i * dim:(i + 1) * dim]
                 vh = v[:, :, i * dim:(i + 1) * dim]
 
-            atten_ave_matrixh = torch.softmax(torch.matmul(qh, kh.transpose(1, 2)) / self.temperature, dim=-1)
+            logits = torch.matmul(qh, kh.transpose(1, 2)) / self.temperature
+            if temperature is not None:
+                logits = logits * temperature[:, i].view(1, -1, 1)
+            atten_ave_matrixh = torch.softmax(logits, dim=-1)
             if self.attn_dropout:
                 atten_ave_matrixh = self.attn_dropout[i](atten_ave_matrixh)
             att_output.append(torch.matmul(atten_ave_matrixh, vh).transpose(0, 1))
@@ -113,7 +119,7 @@ class TAttention(nn.Module):
             Dropout(p=dropout)
         )
 
-    def forward(self, x):
+    def forward(self, x, temperature=None):
         x = self.norm1(x)
         q = self.qtrans(x)
         k = self.ktrans(x)
@@ -130,7 +136,10 @@ class TAttention(nn.Module):
                 qh = q[:, :, i * dim:(i + 1) * dim]
                 kh = k[:, :, i * dim:(i + 1) * dim]
                 vh = v[:, :, i * dim:(i + 1) * dim]
-            atten_ave_matrixh = torch.softmax(torch.matmul(qh, kh.transpose(1, 2)), dim=-1)
+            logits = torch.matmul(qh, kh.transpose(1, 2))
+            if temperature is not None:
+                logits = logits * temperature[:, i].view(-1, 1, 1)
+            atten_ave_matrixh = torch.softmax(logits, dim=-1)
             if self.attn_dropout:
                 atten_ave_matrixh = self.attn_dropout[i](atten_ave_matrixh)
             att_output.append(torch.matmul(atten_ave_matrixh, vh))
@@ -235,8 +244,9 @@ class GatedFusion(nn.Module):
         nn.init.zeros_(self.gate.weight)
         nn.init.constant_(self.gate.bias, -2.0)  # sigmoid(-2) ~ 0.12: start close to the original model
 
-    def forward(self, s_out, g_out):
-        return s_out + torch.sigmoid(self.gate(torch.cat([s_out, g_out], dim=-1))) * g_out
+    def forward(self, s_out, g_out, detach_gate=False):
+        gin = torch.cat([s_out.detach() if detach_gate else s_out, g_out], dim=-1)
+        return s_out + torch.sigmoid(self.gate(gin)) * g_out
 
 
 class RelationAttention(nn.Module):
@@ -287,7 +297,8 @@ CANONICAL_ORDER = list(RELATIONS)
 
 class MASTER(nn.Module):
     def __init__(self, d_feat, d_model, t_nhead, s_nhead, T_dropout_rate, S_dropout_rate, gate_input_start_index, gate_input_end_index, beta,
-                 relations=(), gat_nhead=2, gat_dropout=0.1, rel_hidden=64, joint_unc=None, unc_hidden=64, edge_modes=None):
+                 relations=(), gat_nhead=2, gat_dropout=0.1, rel_hidden=64, joint_unc=None, unc_hidden=64, edge_modes=None,
+                 graph_mode='joint', preexperiment=None):
         super(MASTER, self).__init__()
         # market
         self.gate_input_start_index = gate_input_start_index
@@ -310,28 +321,88 @@ class MASTER(nn.Module):
         # new modules are created after the original layers -> identical init of shared parameters per seed
         self.relations = [r for r in CANONICAL_ORDER if r in relations]
         if self.relations:
-            self.graph = MultiRelationGAT(self.relations, d_model, gat_nhead, gat_dropout, rel_hidden, edge_modes)
-            self.gat_fusion = GatedFusion(d_model)
+            with torch.random.fork_rng(devices=[]) if preexperiment == 'C' else nullcontext():
+                self.graph = MultiRelationGAT(self.relations, d_model, gat_nhead, gat_dropout, rel_hidden, edge_modes)
+                self.gat_fusion = GatedFusion(d_model)
+            if preexperiment == 'C':
+                for gat in self.graph.gats.values():
+                    nn.init.zeros_(gat.out.weight)
+                    nn.init.zeros_(gat.out.bias)
+        # Round 7: how the graph branch interacts with the shared backbone (feature gate, T-/S-Attention)
+        #   'joint' : end-to-end (Base-1)
+        #   'sg'    : stop-gradient - the graph branch reads the detached T-Attention output and the fusion gate
+        #             the detached S-Attention output; the backbone only gets gradients through the identity path
+        #   'dec'   : decoupled - the original MASTER head (temporal attention + decoder on S-Attention) is trained
+        #             alone on its own MSE; a second head (copies of temporal attention / decoder, made by deepcopy:
+        #             no RNG) predicts from fusion(detached S-Attention, graph(detached T-Attention)). The graph
+        #             branch uses its own dropout RNG stream, so the MASTER head is bit-identical to a MASTER run.
+        assert graph_mode in ('joint', 'sg', 'dec')
+        self.graph_mode = graph_mode
+        if self.relations and graph_mode == 'dec':
+            import copy
+            self.temporal2 = copy.deepcopy(self.layers[4])
+            self.decoder2 = copy.deepcopy(self.layers[5])
+            self._gstep = 0
+            self._gbase = 1_000_003 * (torch.initial_seed() % 100_000 + 1)
         self.unc_head = None
         if joint_unc:
             from .uncertainty import ScaleHead
-            self.unc_head = ScaleHead(d_model, unc_hidden, dist=joint_unc)
+            with torch.random.fork_rng(devices=[]) if preexperiment == 'E' else nullcontext():
+                self.unc_head = ScaleHead(d_model, unc_hidden, dist=joint_unc)
+        self.t_nhead = t_nhead
+        self.multiscale = self.dynamic_gate = self.volatility = None
+        with torch.random.fork_rng(devices=[]) if preexperiment in ('A', 'B', 'D') else nullcontext():
+            if preexperiment == 'A':
+                self.multiscale = MultiScaleTemporalConv(d_model)
+            elif preexperiment == 'B':
+                self.dynamic_gate = DynamicMarketGate(self.d_gate_input, d_feat)
+            elif preexperiment == 'D':
+                self.volatility = VolatilityEncoder(t_nhead + s_nhead)
 
     def forward(self, x, adjs=None, return_repr=False, weights=None):
         src = x[:, :, :self.gate_input_start_index] # N, T, D
         gate_input = x[:, -1, self.gate_input_start_index:self.gate_input_end_index]
-        src = src * torch.unsqueeze(self.feature_gate(gate_input), dim=1)
+        if self.dynamic_gate is None:
+            src = src * self.feature_gate(gate_input).unsqueeze(1)
+        else:
+            market = x[:, :, self.gate_input_start_index:self.gate_input_end_index]
+            logits = self.feature_gate.trans(gate_input).unsqueeze(1) + self.dynamic_gate(market)
+            src = src * (self.feature_gate.d_output * torch.softmax(logits / self.feature_gate.t, dim=-1))
 
-        h = self.layers[2](self.layers[1](self.layers[0](src)))   # feature layer, PE, intra-stock T-Attention
-        s = self.layers[3](h)                                      # inter-stock S-Attention
+        h = self.layers[1](self.layers[0](src))
+        if self.multiscale is not None:
+            h = self.multiscale(h)
+        t_temperature = s_temperature = None
+        if self.volatility is not None:
+            temperature = self.volatility(gate_input)
+            t_temperature, s_temperature = temperature[:, :self.t_nhead], temperature[:, self.t_nhead:]
+        h = self.layers[2](h, t_temperature)
+        s = self.layers[3](h, s_temperature)
         out = {}
+        pred2 = None
         if self.relations and adjs is not None:
-            g, alpha = self.graph(h, adjs, weights)                # multi-relation GAT on the same input
-            s = self.gat_fusion(s, g)                              # H_SA + gamma * H_graph
+            mode = self.graph_mode
+            hg = h if mode == 'joint' else h.detach()
+            if mode == 'dec' and self.training:
+                # own RNG stream for the graph dropout: the global (CPU + CUDA) RNG state is restored afterwards
+                with torch.random.fork_rng(devices=[x.device] if x.is_cuda else []):
+                    torch.manual_seed(self._gbase + self._gstep)
+                    self._gstep += 1
+                    g, alpha = self.graph(hg, adjs, weights)
+            else:
+                g, alpha = self.graph(hg, adjs, weights)           # multi-relation GAT on the same input
+            if mode == 'dec':
+                sf = self.gat_fusion(s.detach(), g)
+                pred2 = self.decoder2(self.temporal2(sf)).squeeze(-1)
+            else:
+                s = self.gat_fusion(s, g, detach_gate=(mode == 'sg'))   # H_SA + gamma * H_graph
             if alpha is not None:
                 out['rel_alpha'] = alpha.mean(dim=1)               # [N, R], averaged over time steps
         z = self.layers[4](s)                                      # temporal aggregation -> [N, D]
         out['pred'] = self.layers[5](z).squeeze(-1)
+        if pred2 is not None:
+            out['pred_master'] = out['pred']
+            out['pred'] = pred2
         if self.unc_head is not None:
             out.update(self.unc_head(z))
         if return_repr:
@@ -344,8 +415,9 @@ class MASTERModel(SequenceModel):
             self, d_feat, d_model, t_nhead, s_nhead, gate_input_start_index, gate_input_end_index,
             T_dropout_rate, S_dropout_rate, beta, relations=(), gat_nhead=2, gat_dropout=0.1, rel_hidden=64,
             joint_unc=None, unc_hidden=64, corr_window=60, corr_mode='pos', corr_k=10, corr_kneg=5, corr_edge='none',
-            ind_edge='none', edge_window=None, **kwargs,
+            ind_edge='none', edge_window=None, full_xs=False, graph_mode='joint', preexperiment=None, **kwargs,
     ):
+        kwargs['full_xs'] = full_xs
         super(MASTERModel, self).__init__(**kwargs)
         # dynamic graph configuration (relation 'dcorr' and edge-weighted 'ind'):
         #   corr_window : look-back window W of the correlation graph (returns strictly before day t)
@@ -357,7 +429,9 @@ class MASTERModel(SequenceModel):
         self.corr_edge, self.ind_edge = corr_edge, ind_edge
         self.edge_window = edge_window or corr_window
         assert corr_mode in ('pos', 'signed') and not (corr_mode == 'signed' and corr_edge != 'signed')
-        self._ret_gpu = None
+        self._ret_gpu = {}   # id(return matrix) -> GPU tensor (one matrix per relation directory / dataset)
+        self.graph_mode = graph_mode
+        self.preexperiment = preexperiment
         self.d_model = d_model
         self.d_feat = d_feat
 
@@ -374,6 +448,7 @@ class MASTERModel(SequenceModel):
         self.relations = [r for r in CANONICAL_ORDER if r in relations]
         self.gat_nhead, self.gat_dropout, self.rel_hidden = gat_nhead, gat_dropout, rel_hidden
         self.joint_unc, self.unc_hidden = joint_unc, unc_hidden
+        self.full_xs = full_xs
 
         self.init_model()
 
@@ -384,7 +459,8 @@ class MASTERModel(SequenceModel):
                                    gate_input_end_index=self.gate_input_end_index, beta=self.beta,
                                    relations=self.relations, gat_nhead=self.gat_nhead, gat_dropout=self.gat_dropout,
                                    rel_hidden=self.rel_hidden, joint_unc=self.joint_unc, unc_hidden=self.unc_hidden,
-                                   edge_modes={'dcorr': self.corr_edge, 'ind': self.ind_edge})
+                                   edge_modes={'dcorr': self.corr_edge, 'ind': self.ind_edge},
+                                   graph_mode=self.graph_mode, preexperiment=self.preexperiment)
         super(MASTERModel, self).init_model()
 
     def day_corr(self, info, W, demean):
@@ -392,12 +468,17 @@ class MASTERModel(SequenceModel):
         Same estimator as scripts/build_relations.py: per-stock mean / std over its valid returns, missing -> 0
         after centring, >= ceil(2W/3) valid returns required. demean: subtract the equal-weighted cross-sectional
         mean return of the day's universe first (market-residual correlation)."""
-        if self._ret_gpu is None:
-            self._ret_gpu = torch.from_numpy(info['ret']).to(self.device)
+        # cal_idx indexes the return matrix of the sample's own dataset (each relation directory has its own
+        # returns.npz). Round 7 fix: cache per matrix - caching only the first one gives wrong correlation graphs
+        # whenever a model sees several datasets (the bug of the original 2023+ evaluation).
+        key = id(info['ret'])
+        if key not in self._ret_gpu:
+            self._ret_gpu[key] = torch.from_numpy(info['ret']).to(self.device)
+        ret_gpu = self._ret_gpu[key]
         ci = info['rel']['cal_idx']
         assert ci[0] == ci[-1], 'one trading day per batch'
         cols = torch.from_numpy(info['rel']['inst_idx'].astype(np.int64)).to(self.device)
-        X = self._ret_gpu[int(ci[0]) - W:int(ci[0])][:, cols].double()          # [W, n]
+        X = ret_gpu[int(ci[0]) - W:int(ci[0])][:, cols].double()          # [W, n]
         m = ~torch.isnan(X)
         if demean:
             rm = torch.where(m, X, torch.zeros_like(X)).sum(1) / m.sum(1).clamp(min=1)
@@ -484,6 +565,9 @@ class MASTERModel(SequenceModel):
 
     def _train_loss(self, out, label):
         mse = self.loss_fn(out['pred'], label)
+        if 'pred_master' in out:   # graph_mode 'dec': both heads; monitored = MSE of the MASTER head
+            mse_m = self.loss_fn(out['pred_master'], label)
+            return mse_m + mse, mse_m
         if self.joint_unc is None:
             return mse, mse
         from .uncertainty import nll_torch

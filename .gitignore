@@ -7,6 +7,23 @@ results_stage2/
 analysis_out/
 checkpoints/
 __pycache__/
+
+# Local experiment queues, logs, and raw outputs
+/jobs/
+/jobs_r[0-9]*.jsonl
+/logs_r[0-9]*/
+/results_r[0-9]*/
+# Per-seed run outputs copied into the round 6 summary directory
+/results_summary/r6/*_csi300_[0-9].json
+
+# Local literature search output
+/paper-search-results/
+/paper-search/
+
+# Superseded outputs kept for reference (see _archive/README.md)
+/_archive/
+
 # data / model files live on /data (symlinks on this machine only, see AGENTS.md)
 /data
 /model
+/paper/

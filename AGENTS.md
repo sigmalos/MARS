@@ -13,6 +13,9 @@ relation-enhanced fork of MASTER, AAAI 2024). Read README.md for the model, resu
 - `scripts/` — data building, job generation / queue, selection, statistics, backtests, figures. Scripts that import
   `mars` put the repo root on `sys.path` themselves. `scripts/traj.py` is a helper module, not a script.
 - `results_summary/` — aggregated results (JSON) that back the reported numbers; keep in sync when re-running analyses.
+- Paper trading (`docs/模拟盘方案.md`, results `docs/优化结果-6.md`): `scripts/paper_*.py` (`paper_lib.py` is a helper
+  module; `paper_daily.py` is the daily forward routine). Outputs in `paper/` (git-ignored); the forward signal ledger
+  `paper/forward/signals/*.csv` + `signals_log.jsonl` is append-only — never edit or regenerate past signal days.
 - `qlib-update/` — reference files from the upstream MASTER repo; not used by the code.
 
 ## Data and models (not in git)
@@ -46,6 +49,10 @@ relation-enhanced fork of MASTER, AAAI 2024). Read README.md for the model, resu
 - **The test set is never used for selection.** Hyper-parameters and stopping rules are chosen on the inner split
   (train ≤ 2017-12-22, validate 2018-01-02 … 2020-03-31) or fixed in advance; the official validation set (67 days)
   is too short for selection. Per-epoch test metrics are for analysing training dynamics only.
+- **Screen candidates before expanding any exploratory or optimisation experiment.** Start with a small paired pilot
+  on the inner validation split and set the criteria for advancing before running it. Expand to longer training,
+  more seeds, or additional validation windows only for candidates that pass. Keep the total number of runs and
+  wall-clock time as low as practical while meeting the final evaluation requirements.
 - The official stopping rule (train MSE ≤ 0.95) stops larger models earlier; always also report a matched-epoch
   comparison when model capacity differs.
 - Relation data must be point-in-time: only information effective on or before the sample date; correlation windows

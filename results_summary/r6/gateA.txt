@@ -1,0 +1,16 @@
+== MASTER: master_full - master_official
+  RankIC   master_official: s0/2018 0.0832 s0/2019 0.0702 s1/2018 0.0712 s1/2019 0.0701  master_full: s0/2018 0.0827 s0/2019 0.0722 s1/2018 0.0714 s1/2019 0.0715
+  dRankIC  s0/2018 -0.0005 s0/2019 +0.0020 s1/2018 +0.0002 s1/2019 +0.0014  mean +0.0008
+  dIC      s0/2018 -0.0010 s0/2019 +0.0019 s1/2018 +0.0010 s1/2019 +0.0013  mean +0.0008
+  year means {'v2018': np.float64(-0.00016314456349315887), 'v2019': np.float64(0.0017228612672672491)}  seed means {0: np.float64(0.0007779614526056272), 1: np.float64(0.0007817552511684631)}
+  RankICIR (2018+2019) official 0.4962 full 0.5010; ICIR {'official': 0.48161525279497897, 'full': 0.4869104539788724}
+  gate {'mean_dRIC>=0.001': False, 'year_means>0': False, 'seed_means>0': True, 'RICIR_not_lower': True} -> PASS=False
+== Base-1: ic_full - ic_official
+  RankIC   ic_official: s0/2018 0.0869 s0/2019 0.0751 s1/2018 0.0746 s1/2019 0.0743  ic_full: s0/2018 0.0874 s0/2019 0.0675 s1/2018 0.0693 s1/2019 0.0695
+  dRankIC  s0/2018 +0.0006 s0/2019 -0.0076 s1/2018 -0.0053 s1/2019 -0.0048  mean -0.0043
+  dIC      s0/2018 +0.0005 s0/2019 -0.0058 s1/2018 -0.0061 s1/2019 -0.0055  mean -0.0042
+  year means {'v2018': np.float64(-0.0023955169483906996), 'v2019': np.float64(-0.006245912413782764)}  seed means {0: np.float64(-0.0035470645522102037), 1: np.float64(-0.00509436480996326)}
+  RankICIR (2018+2019) official 0.4886 full 0.4532; ICIR {'official': 0.4858070047234955, 'full': 0.4523063692458721}
+  gate {'mean_dRIC>=0.001': False, 'year_means>0': False, 'seed_means>0': False, 'RICIR_not_lower': False} -> PASS=False
+difference of differences (Base-1 - MASTER) mean dRankIC: -0.0051
+Phase-A candidate: None
