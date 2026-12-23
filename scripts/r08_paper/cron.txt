@@ -1,0 +1,6 @@
+# MARS paper trading (docs/experiments/08-模拟盘回放与前向执行.md): daily forward update after the chenditc release; retries later that night
+# and the next morning (the script exits immediately when the newest release has already been processed).
+# Install (after review): crontab -l > /tmp/old_cron; cat /tmp/old_cron scripts/r08_paper/cron.txt | crontab -
+30 21 * * 1-5 cd /home/liyanjia/MARS && /usr/bin/flock -n /tmp/mars_paper.lock /home/liyanjia/miniconda3/envs/quant/bin/python scripts/paper_daily.py --gpu 0 >> paper/daily.log 2>&1
+30 23 * * 1-5 cd /home/liyanjia/MARS && /usr/bin/flock -n /tmp/mars_paper.lock /home/liyanjia/miniconda3/envs/quant/bin/python scripts/paper_daily.py --gpu 0 >> paper/daily.log 2>&1
+30 9 * * 2-6 cd /home/liyanjia/MARS && /usr/bin/flock -n /tmp/mars_paper.lock /home/liyanjia/miniconda3/envs/quant/bin/python scripts/paper_daily.py --gpu 0 >> paper/daily.log 2>&1

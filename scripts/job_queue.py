@@ -45,7 +45,10 @@ def gpu_load():
 def n_training():
     """Training processes machine-wide, including jobs left by earlier queues."""
     n = 0
-    entry_points = (b'main.py', b'run_traj.py', b'r7_run.py', b'run_preexperiment.py', b'run_preexperiment_stop.py')
+    entry_points = (b'main.py', b'run_traj.py', b'r7_run.py', b'r7/train.py', b'r07_rolling/train.py',
+                    b'r01_preexperiment/screen.py', b'r01_preexperiment/train_to_threshold.py',
+                    b'r6_fold.py', b'r06_residuals/train_fold.py', b'r06_residuals/train_residuals.py',
+                    b'run_preexperiment.py', b'run_preexperiment_stop.py')
     for pid in os.listdir('/proc'):
         if pid.isdigit():
             try:

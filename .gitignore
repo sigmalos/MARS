@@ -2,19 +2,18 @@
 .claude/
 docs/
 logs/
-results/
-results_stage2/
-analysis_out/
 checkpoints/
 __pycache__/
+
+# Only curated experiment summaries are versioned.
+/results/*
+!/results/summary/
+/results/summary/r06_residuals/*_csi300_[0-9].json
 
 # Local experiment queues, logs, and raw outputs
 /jobs/
 /jobs_r[0-9]*.jsonl
 /logs_r[0-9]*/
-/results_r[0-9]*/
-# Per-seed run outputs copied into the round 6 summary directory
-/results_summary/r6/*_csi300_[0-9].json
 
 # Local literature search output
 /paper-search-results/

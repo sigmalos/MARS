@@ -1,4 +1,4 @@
-"""Attach pre-computed stock-relation arrays (see scripts/build_relations.py) to a qlib TSDataSampler.
+"""Attach pre-computed stock-relation arrays (see scripts/data/build_relations.py) to a qlib TSDataSampler.
 
 Each file <relation_dir>/<universe>_<split>.npz stores per-sample arrays aligned with ds.get_index():
   csrc, csrc_snap, csrc_rand, sw1, sw2, sw3 : int32 industry ids (-1 = unknown -> isolated node)
@@ -7,7 +7,7 @@ Each file <relation_dir>/<universe>_<split>.npz stores per-sample arrays aligned
   hv20                                      : float32 20-day historical volatility of daily returns (up to t)
   instrument, datetime                      : alignment check
 With returns=True, <universe>_<split>_idx.npz (cal_idx, inst_idx) is attached as well and the global return
-matrix (scripts/build_returns.py) is stored as ds.ret_matrix, so that correlations over any window can be computed
+matrix (scripts/data/build_returns.py) is stored as ds.ret_matrix, so that correlations over any window can be computed
 on the fly (rows [cal_idx - W, cal_idx) = returns strictly before the sample date).
 """
 import numpy as np

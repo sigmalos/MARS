@@ -7,7 +7,7 @@ MARS 是在 [MASTER](https://github.com/SJTU-DMTai/MASTER)（AAAI 2024，*Market
 - 每种关系使用独立的 GAT，经**关系级注意力**融合后，与 S-Attention 的输出**门控相加**。新增模块均零初始化，因此训练初期与 MASTER 等价；
 - 可选的**解耦式（两阶段）Student-t 预测不确定性**：冻结均值网络，只训练尺度头，因此不改变排序。
 
-本仓库 fork 自 [SJTU-DMTai/MASTER](https://github.com/SJTU-DMTai/MASTER)，`qlib-update/` 为原仓库内容。
+本仓库 fork 自 [SJTU-DMTai/MASTER](https://github.com/SJTU-DMTai/MASTER)。[MASTER 原始架构图](references/master/architecture.png)和 [Qlib 参考实现](references/master/qlib/) 保存在 `references/` 中。
 
 ## 主要结果
 
@@ -25,7 +25,7 @@ MARS 是在 [MASTER](https://github.com/SJTU-DMTai/MASTER)（AAAI 2024，*Market
 - **两阶段 Student-t 不确定性**：测试集 NLL 由常数方差的 1.426 降至 1.314，平均校准误差 0.011。
 - **未能在测试集上稳定提升的方向**：20 日相关窗口、带符号边、在内部验证集上选出的停止规则、训练时的换手惩罚。其中换手惩罚会破坏预测信号。
 
-**推荐配置**：行业 + 相关图（60 日窗口，无符号边），官方停止准则；组合采用 top-30，`n_drop`=3（CSI300）/ 5（CSI800）。汇总后的结果文件见 `results_summary/`。
+**推荐配置**：行业 + 相关图（60 日窗口，无符号边），官方停止准则；组合采用 top-30，`n_drop`=3（CSI300）/ 5（CSI800）。各轮结果见[汇总索引](results/summary/README.md)。
 
 ## 目录
 
@@ -39,11 +39,24 @@ MARS 是在 [MASTER](https://github.com/SJTU-DMTai/MASTER)（AAAI 2024，*Market
 | `main.py` | 训练 / 评估入口，同时记录官方准则（stop）与验证集最优（best）两种协议 |
 | `run_traj.py` | 固定轮数训练并保存每轮预测，支持内部验证切分（`--protocol inner`） |
 | `stage2_uncertainty.py` | 两阶段不确定性训练（冻结均值网络，只训练尺度头） |
-| `scripts/fetch_industry.py` | 下载按时点的证监会行业（baostock）与行业变更记录（巨潮资讯） |
-| `scripts/build_relations.py`、`scripts/build_returns.py` | 构建逐样本的关系数组，以及全局日收益矩阵 |
-| `scripts/` 其余文件 | 批量任务（`make_jobs*.py`、`job_queue.py`）、选择与统计（`select_inner.py`、`aggregate.py`、`final_*.py`）、回测与作图 |
-| `results_summary/` | 汇总后的实验结果（JSON） |
-| `data/`、`model/` | **不纳入版本控制**：数据表与模型文件，获取方式见下文“数据准备” |
+| [`scripts/job_queue.py`](scripts/job_queue.py) | 各轮共用的作业队列 |
+| [`scripts/data/`](scripts/data/) | 行业数据、关系数组、收益矩阵和模型索引 |
+| [`scripts/r01_preexperiment/`](scripts/r01_preexperiment/) | 第 1 轮预实验与官方停止准则复验 |
+| [`scripts/r02_relations/`](scripts/r02_relations/) | 第 2 轮任务生成、统计、回测、绘图和导出 LaTeX 表格 |
+| [`scripts/r03_turnover/`](scripts/r03_turnover/) | 第 3 轮任务生成、内部验证选参、评估与报告 |
+| [`scripts/r05_uncertainty/`](scripts/r05_uncertainty/) | 第 5 轮不确定性策略选择、回测与敏感性分析 |
+| [`scripts/r06_residuals/`](scripts/r06_residuals/) | 第 6 轮截面训练、残差预测和分阶段筛选 |
+| [`scripts/r07_rolling/`](scripts/r07_rolling/) | 静态与滚动训练、集成评估，第 8 轮和阈值重训也使用这里的训练入口 |
+| [`scripts/r08_paper/`](scripts/r08_paper/) | 模拟盘每日更新（`daily.py`）、历史回放、回测、阈值重训和定时任务模板 |
+| [`results/summary/`](results/summary/) | 纳入版本控制的实验汇总和报告表格 |
+| `results/runs/`、`results/stage2/` | 训练、评估和逐轮预测，以及第二阶段不确定性结果 |
+| `results/rNN_主题/` | 各轮本地输出，与脚本目录同名。第 2、3 轮的图表分别放在各自的 `figures/` 和 `tables/` |
+| `results/r08_paper/` | `rolling/` 滚动训练、`predictions/` 预测、`replay/` 历史回放、`threshold/` 阈值重训。前向账本和账户仍在 `paper/forward/` |
+| `data/`、`model/` | 本地数据与模型原件，获取方式见“数据准备” |
+| `checkpoints/catalog/` | 按轮次、模型、股票池和窗口查找已有权重的本地软链接 |
+| `docs/` | 本地实验方案与结果（`experiments/`，含第 8 轮模拟盘）、正式报告及图表（`report/`）、论文与答辩材料（`thesis/`） |
+
+从旧版命令迁移时，可按文件名查阅[脚本索引与新旧路径对照](scripts/README.md)。为兼容已有任务清单和定时任务，`scripts/r6_fold.py`、`scripts/r7_run.py`、`scripts/paper_daily.py` 保留为软链接。
 
 ## 环境
 
@@ -57,21 +70,25 @@ Python 3.11、PyTorch 2.5、pandas 2.3、numpy 2.x、pyqlib 0.9.7、scipy、matp
   - `csi_market_information.csv` 取自 MASTER 原仓库的 `data/`；
   - `csrc_pit.csv`、`sw_pit.csv`、`relation_stats.json` 由下面第 3 步的 `build_relations.py --data_out data` 生成；
   - `stock_industry.csv` 由 `fetch_industry.py snapshot` 生成。
-- `model/`：MASTER 官方 checkpoint（`csi{300,800}_{original,opensource}_0.pkl`）与 `performance.xlsx`，取自 MASTER 原仓库的 `model/`，仅用于复现官方结果。
+- `model/` 存放 MASTER 官方权重（`csi{300,800}_{original,opensource}_0.pkl`）、`performance.xlsx` 和本机各轮训练权重。
+
+运行 `python scripts/data/index_checkpoints.py` 可为 `model/` 和第 8 轮阈值重训权重建立本地索引。以 `checkpoints/catalog/r04_fusion/ic/csi300/full/seed_00_epoch_06.pkl` 为例，文件名保留原种子和轮次编号。索引直接指向原件，请只用于读取。新增权重后可再次运行命令补充链接。
 
 1. **MASTER 数据**：从 MASTER 原 README 中的链接下载 opensource 版本数据，例如放到 `/data/dataset/MASTER/opensource/{csi300,csi800}_dl_{train,valid,test}.pkl`。
 2. **Qlib 行情**：下载 [chenditc/investment_data](https://github.com/chenditc/investment_data/releases) 发布的 `qlib_bin.tar.gz` 并解压，用于计算相关图、历史波动率和回测。
 3. **行业与关系数据**：
    ```bash
-   python scripts/fetch_industry.py csrc --start 2007-12-01 --end 2022-12-31   # 证监会行业月度快照
-   python scripts/fetch_industry.py cninfo                                    # 申万等行业变更记录（可断点续传）
-   python scripts/build_relations.py --out /data/dataset/MASTER_relations --data_out data --qlib_dir <qlib_bin>
-   python scripts/build_returns.py   --out /data/dataset/MASTER_relations --qlib_dir <qlib_bin>
+   python scripts/data/fetch_industry.py csrc --start 2007-12-01 --end 2022-12-31   # 证监会行业月度快照
+   python scripts/data/fetch_industry.py cninfo                                    # 申万等行业变更记录（可断点续传）
+   python scripts/data/build_relations.py --out /data/dataset/MASTER/MASTER_relations --data_out data --qlib_dir <qlib_bin>
+   python scripts/data/build_returns.py   --out /data/dataset/MASTER/MASTER_relations --qlib_dir <qlib_bin>
    ```
 
 各脚本的默认路径均为 `/data/dataset/...`，可以用 `--data_dir`、`--relation_dir`、`--qlib_dir` 等参数覆盖。
 
 ## 训练与评估
+
+请从仓库根目录运行脚本。下列命令使用默认结果目录。若用 `--result_dir` 自定义训练输出，请将相同路径传给下游脚本的 `--results`。各轮分析默认写入同名结果目录。可用 `python scripts/r03_turnover/report.py --analysis results/summary/r03_turnover` 直接从已发布的汇总生成第 3 轮报告图表。
 
 ```bash
 # MASTER 基准与 MARS（行业 + 相关图），一次训练同时记录官方准则与验证集选模两种协议
@@ -87,8 +104,8 @@ python run_traj.py --universe csi300 --seed 0 --protocol full --relations ind,dc
 python stage2_uncertainty.py --universe csi300 --seed 0 --stage1_tag multi --relations ind,corr,fine
 
 # Qlib 回测：run_backtests.py 为官方设定（top-30，n_drop=30）；
-# 换手约束回测用 mars.backtest.qlib_backtest(score, universe, start, end, n_drop=3)，见 scripts/final_s.py
-python scripts/run_backtests.py --results results --out analysis_out/backtest.json
+# 换手约束回测用 mars.backtest.qlib_backtest(score, universe, start, end, n_drop=3)，见 scripts/r03_turnover/evaluate.py
+python scripts/r02_relations/run_backtests.py --results results/runs --out results/r02_relations/backtest.json
 ```
 
 可用的关系类型（`--relations`）：

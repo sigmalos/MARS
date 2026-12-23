@@ -281,7 +281,7 @@ class MultiRelationGAT(nn.Module):
         return self.rel_attn(hs)
 
 
-# relation name -> (kind, array name in the relation files built by scripts/build_relations.py)
+# relation name -> (kind, array name in the relation files built by scripts/data/build_relations.py)
 RELATIONS = {
     'ind':  ('cat', 'csrc'),       # CSRC industry, point-in-time (baostock monthly snapshots)
     'corr': ('knn', 'corr10'),     # top-10 Pearson correlation of the previous 60 daily returns
@@ -465,7 +465,7 @@ class MASTERModel(SequenceModel):
 
     def day_corr(self, info, W, demean):
         """Pearson correlation of the day's stocks over the W returns strictly before day t ([n, n], NaN = invalid).
-        Same estimator as scripts/build_relations.py: per-stock mean / std over its valid returns, missing -> 0
+        Same estimator as scripts/data/build_relations.py: per-stock mean / std over its valid returns, missing -> 0
         after centring, >= ceil(2W/3) valid returns required. demean: subtract the equal-weighted cross-sectional
         mean return of the day's universe first (market-residual correlation)."""
         # cal_idx indexes the return matrix of the sample's own dataset (each relation directory has its own

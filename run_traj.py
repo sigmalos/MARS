@@ -28,8 +28,8 @@ p.add_argument('--turnover_lambda', type=float, default=0.0)
 p.add_argument('--tag', default='base')
 p.add_argument('--gpu', type=int, default=0)
 p.add_argument('--data_dir', default='/data/dataset/MASTER')
-p.add_argument('--relation_dir', default='/data/dataset/MASTER_relations')
-p.add_argument('--result_dir', default='results')
+p.add_argument('--relation_dir', default='/data/dataset/MASTER/MASTER_relations')
+p.add_argument('--result_dir', default='results/runs')
 args = p.parse_args()
 INNER_TRAIN, INNER_VAL = (None, '2017-12-22'), ('2018-01-02', None)   # 5 trading days gap: labels use close_{t+5}
 

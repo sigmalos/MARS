@@ -10,23 +10,30 @@ relation-enhanced fork of MASTER, AAAI 2024). Read README.md for the model, resu
   - `base_model.py` training / evaluation loop; `relations.py` attaches relation arrays; `uncertainty.py`; `backtest.py`
 - Entry points at the repo root: `main.py` (train/eval, records both stopping protocols), `run_traj.py` (fixed-length
   trajectories, inner split), `stage2_uncertainty.py`. Run them from the repo root so that `mars` is importable.
-- `scripts/` — data building, job generation / queue, selection, statistics, backtests, figures. Scripts that import
-  `mars` put the repo root on `sys.path` themselves. `scripts/traj.py` is a helper module, not a script.
-- `results_summary/` — aggregated results (JSON) that back the reported numbers; keep in sync when re-running analyses.
-- Paper trading (`docs/模拟盘方案.md`, results `docs/优化结果-6.md`): `scripts/paper_*.py` (`paper_lib.py` is a helper
-  module; `paper_daily.py` is the daily forward routine). Outputs in `paper/` (git-ignored); the forward signal ledger
+- `scripts/` — shared `job_queue.py`, `data/` utilities and numbered experiment directories (see `scripts/README.md`).
+  Scripts that import `mars` put the repo root on `sys.path` themselves.
+  Use `Path(__file__).resolve().parents[2]` in these subdirectories. `scripts/r03_turnover/trajectories.py` contains helpers.
+  Keep the `r6_fold.py`, `r7_run.py` and `paper_daily.py` links in `scripts/` for existing manifests and cron jobs.
+- `results/` — shared training runs in `runs/`, second-stage outputs in `stage2/`, round-specific outputs in
+  directories named after the corresponding scripts, e.g. `r07_rolling/reference_predictions/` and `r08_paper/threshold/`.
+  Only curated files under `results/summary/` are versioned. Keep them in sync when re-running analyses.
+- Paper trading lives in `scripts/r08_paper/`. See `docs/experiments/08-模拟盘回放与前向执行.md`.
+  `paper_lib.py` contains helpers and `daily.py` runs the daily forward routine. Predictions and replay are in `results/r08_paper/`.
+  Daily state and accounts stay in `paper/forward/`. The forward signal ledger
   `paper/forward/signals/*.csv` + `signals_log.jsonl` is append-only — never edit or regenerate past signal days.
-- `qlib-update/` — reference files from the upstream MASTER repo; not used by the code.
+- `references/master/` — upstream MASTER architecture diagram and Qlib reference files.
 
 ## Data and models (not in git)
 
 - `data/` -> `/data/dataset/MARS` and `model/` -> `/data/models/MARS` are **symlinks on this machine** and are git-ignored
   (`/data`, `/model` in `.gitignore`). Never commit them or replace the symlinks with real files.
+- `python scripts/data/index_checkpoints.py` adds relative symlinks in `checkpoints/catalog/` for model lookup.
+  Read through the links only. They point to the original weights.
 - Other inputs (absolute default paths in the scripts, override with `--data_dir`, `--relation_dir`, `--qlib_dir`):
   - `/data/dataset/MASTER/opensource/{csi300,csi800}_dl_{train,valid,test}.pkl` — official MASTER data (qlib TSDataSampler)
-  - `/data/dataset/MASTER_relations/` — per-sample relation arrays, `returns.npz`, raw industry downloads
+  - `/data/dataset/MASTER/MASTER_relations/` — per-sample relation arrays, `returns.npz`, raw industry downloads
   - `/data/dataset/qlib_cn_chenditc/extracted/qlib_bin` — Qlib daily data (prices, benchmarks)
-- `docs/`, `logs/`, `results/`, `checkpoints/`, `analysis_out/`, `results_stage2/`, `.claude/` are git-ignored outputs.
+- `docs/`, `logs/`, `checkpoints/`, `paper/`, `.claude/` and local results outside `results/summary/` are git-ignored.
 
 ## Environment
 
@@ -60,7 +67,7 @@ relation-enhanced fork of MASTER, AAAI 2024). Read README.md for the model, resu
 
 ## Checks before reporting results
 
-- `python -m py_compile mars/*.py *.py scripts/*.py`
+- `python -m py_compile mars/*.py *.py scripts/*.py scripts/*/*.py`
 - Official checkpoint evaluation must reproduce IC 0.0651 / RankIC 0.0685 on CSI300:
   `python main.py --mode eval --universe csi300 --seeds 0 --tag official --ckpt "model/csi300_opensource_{seed}.pkl" --result_dir /tmp/eval`
 - Backtests use Qlib `backtest_daily` (TopkDropout top-30, close price, default costs buy 0.05% / sell 0.15%).

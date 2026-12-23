@@ -1,7 +1,7 @@
 """Train / evaluate (relation-enhanced) MASTER.
 
 Example:
-  python main.py --universe csi300 --seeds 0 --relations ind,corr,fine --tag multi --result_dir results
+  python main.py --universe csi300 --seeds 0 --relations ind,corr,fine --tag multi --result_dir results/runs
 Every training run lasts --n_epoch epochs and records two model-selection protocols from the same trajectory:
   stop : official criterion (first epoch with train MSE <= 0.95)      best : best validation IC
 """
@@ -20,7 +20,7 @@ parser = argparse.ArgumentParser()
 parser.add_argument('--universe', default='csi300', choices=['csi300', 'csi800'])
 parser.add_argument('--prefix', default='opensource', choices=['original', 'opensource'], help='training data source')
 parser.add_argument('--data_dir', default='/data/dataset/MASTER')
-parser.add_argument('--relation_dir', default='/data/dataset/MASTER_relations')
+parser.add_argument('--relation_dir', default='/data/dataset/MASTER/MASTER_relations')
 parser.add_argument('--mode', default='train', choices=['train', 'eval'])
 parser.add_argument('--seeds', default='0', help='comma separated, e.g. 0,1,2')
 parser.add_argument('--gpu', type=int, default=0)
@@ -34,7 +34,7 @@ parser.add_argument('--relations', default='', help='comma separated subset of '
 parser.add_argument('--model_kwargs', default='{}', help='extra JSON kwargs for MASTERModel (e.g. joint_unc)')
 parser.add_argument('--tag', default='base')
 parser.add_argument('--ckpt', default=None, help='eval mode: checkpoint path pattern with {seed}')
-parser.add_argument('--result_dir', default='results')
+parser.add_argument('--result_dir', default='results/runs')
 parser.add_argument('--ckpt_dir', default='checkpoints')
 args = parser.parse_args()
 
